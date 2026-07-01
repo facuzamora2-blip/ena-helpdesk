@@ -2,31 +2,41 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
-import { AlertCircle, CheckCircle, Upload, X } from 'lucide-react'
+import { AlertCircle, Upload, X } from 'lucide-react'
 
 export default function NewTicket() {
-  const { profile } = useAuth()
+  const { profile, isAdmin } = useAuth()
   const navigate    = useNavigate()
   const [categories,    setCategories]    = useState([])
   const [subcategories, setSubcategories] = useState([])
+  const [admins,        setAdmins]        = useState([])
   const [files,         setFiles]         = useState([])
   const [saving,        setSaving]        = useState(false)
   const [error,         setError]         = useState('')
   const [form, setForm] = useState({
     title: '', description: '', category_id: '', subcategory_id: '',
-    priority: 'media', due_date: ''
+    priority: 'media', due_date: '', assignee_id: ''
   })
 
   useEffect(() => {
     supabase.from('categories').select('id,name,default_assignee_id').eq('is_active', true)
       .then(({ data }) => setCategories(data || []))
+
+    // Solo carga admins como opciones de asignación
+    supabase.from('profiles')
+      .select('id, full_name, department')
+      .eq('role', 'admin')
+      .eq('is_active', true)
+      .order('full_name')
+      .then(({ data }) => setAdmins(data || []))
   }, [])
 
   useEffect(() => {
     if (!form.category_id) { setSubcategories([]); return }
     supabase.from('subcategories').select('id,name').eq('category_id', form.category_id).eq('is_active', true)
       .then(({ data }) => setSubcategories(data || []))
-    setForm(f => ({ ...f, subcategory_id: '' }))
+    const cat = categories.find(c => c.id === form.category_id)
+    setForm(f => ({ ...f, subcategory_id: '', assignee_id: cat?.default_assignee_id || '' }))
   }, [form.category_id])
 
   function set(k) { return e => setForm(f => ({ ...f, [k]: e.target.value })) }
@@ -45,23 +55,19 @@ export default function NewTicket() {
     setSaving(true)
     setError('')
 
-    // Determine assignee from category default
-    const cat = categories.find(c => c.id === form.category_id)
-
     const { data: ticket, error: ticketErr } = await supabase.from('tickets').insert({
-      title:           form.title.trim(),
-      description:     form.description.trim(),
-      category_id:     form.category_id || null,
-      subcategory_id:  form.subcategory_id || null,
-      priority:        form.priority,
-      due_date:        form.due_date || null,
-      requester_id:    profile.id,
-      assignee_id:     cat?.default_assignee_id || null,
+      title:          form.title.trim(),
+      description:    form.description.trim(),
+      category_id:    form.category_id || null,
+      subcategory_id: form.subcategory_id || null,
+      priority:       form.priority,
+      due_date:       form.due_date || null,
+      requester_id:   profile.id,
+      assignee_id:    form.assignee_id || null,
     }).select().single()
 
     if (ticketErr) { setError(ticketErr.message); setSaving(false); return }
 
-    // Upload attachments
     for (const file of files) {
       const path = `${ticket.id}/${Date.now()}_${file.name}`
       const { data: stored, error: upErr } = await supabase.storage
@@ -122,10 +128,10 @@ export default function NewTicket() {
           <div>
             <label className="form-label">Prioridad</label>
             <select className="form-select" value={form.priority} onChange={set('priority')}>
-              <option value="baja">Baja</option>
-              <option value="media">Media</option>
-              <option value="alta">Alta</option>
-              <option value="urgente">Urgente</option>
+              <option value="baja">🟢 Baja</option>
+              <option value="media">🔵 Media</option>
+              <option value="alta">🟠 Alta</option>
+              <option value="urgente">🔴 Urgente</option>
             </select>
           </div>
           <div>
@@ -135,6 +141,26 @@ export default function NewTicket() {
           </div>
         </div>
 
+        {/* Asignación — solo visible para Admins, solo muestra Admins */}
+        {isAdmin && (
+          <div>
+            <label className="form-label">Asignar a</label>
+            <select className="form-select" value={form.assignee_id} onChange={set('assignee_id')}>
+              <option value="">Sin asignar</option>
+              {admins.map(a => (
+                <option key={a.id} value={a.id}>
+                  {a.full_name}{a.department ? ` — ${a.department}` : ''}
+                </option>
+              ))}
+            </select>
+            {form.assignee_id && (
+              <p className="text-xs text-brand-600 mt-1">
+                ✓ Asignado a {admins.find(a => a.id === form.assignee_id)?.full_name}
+              </p>
+            )}
+          </div>
+        )}
+
         <div>
           <label className="form-label">Descripción detallada</label>
           <textarea className="form-input min-h-28 resize-y" rows={5}
@@ -142,7 +168,6 @@ export default function NewTicket() {
             value={form.description} onChange={set('description')} />
         </div>
 
-        {/* File upload */}
         <div>
           <label className="form-label">Adjuntar archivos (máx. 5)</label>
           <label className="flex flex-col items-center justify-center w-full h-28 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-brand-400 hover:bg-brand-50/30 transition-colors">
