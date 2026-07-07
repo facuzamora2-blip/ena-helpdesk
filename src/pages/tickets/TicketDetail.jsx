@@ -6,7 +6,7 @@ import StatusBadge, { STATUS_CONFIG } from '../../components/StatusBadge'
 import PriorityBadge from '../../components/PriorityBadge'
 import {
   ArrowLeft, Send, Paperclip, Lock, Clock,
-  User, Calendar, Tag, ChevronDown, AlertTriangle
+  User, Calendar, Tag, AlertTriangle, X, ImageIcon, FileText
 } from 'lucide-react'
 import { format, formatDistanceToNow } from 'date-fns'
 import { es } from 'date-fns/locale'
@@ -55,9 +55,10 @@ export default function TicketDetail() {
   const [attachments, setAttachments] = useState([])
   const [analysts,  setAnalysts]  = useState([])
   const [loading,   setLoading]   = useState(true)
-  const [comment,   setComment]   = useState('')
-  const [isInternal, setIsInternal] = useState(false)
-  const [saving,    setSaving]    = useState(false)
+  const [comment,      setComment]      = useState('')
+  const [isInternal,   setIsInternal]   = useState(false)
+  const [commentFiles, setCommentFiles] = useState([])
+  const [saving,       setSaving]       = useState(false)
 
   const canChangeStatus = ROLE_CAN_CHANGE_STATUS.includes(profile?.role)
   const canAssign       = ROLE_CAN_ASSIGN.includes(profile?.role)
@@ -72,12 +73,12 @@ export default function TicketDetail() {
                  assignee:profiles!assignee_id(id,full_name,email)`)
         .eq('id', id).single(),
       supabase.from('comments')
-        .select('*, profiles!author_id(full_name,role)')
+        .select('*, profiles!author_id(full_name,role), attachments(id,file_name,file_url,file_size,mime_type)')
         .eq('ticket_id', id).order('created_at'),
       supabase.from('ticket_history')
         .select('*, profiles!changed_by(full_name)')
         .eq('ticket_id', id).order('changed_at', { ascending: false }),
-      supabase.from('attachments').select('*').eq('ticket_id', id),
+      supabase.from('attachments').select('*').eq('ticket_id', id).is('comment_id', null),
     ])
     setTicket(t)
     setComments(c || [])
@@ -105,18 +106,50 @@ export default function TicketDetail() {
 
   async function sendComment(e) {
     e.preventDefault()
-    if (!comment.trim()) return
+    if (!comment.trim() && commentFiles.length === 0) return
     setSaving(true)
-    await supabase.from('comments').insert({
+
+    const { data: newComment } = await supabase.from('comments').insert({
       ticket_id:   id,
       author_id:   profile.id,
       body:        comment.trim(),
       is_internal: isInternal,
-    })
+    }).select().single()
+
+    if (newComment && commentFiles.length > 0) {
+      for (const file of commentFiles) {
+        const path = `${id}/comments/${newComment.id}/${Date.now()}_${file.name}`
+        const { data: stored } = await supabase.storage.from('ticket-attachments').upload(path, file)
+        if (stored) {
+          const { data: { publicUrl } } = supabase.storage.from('ticket-attachments').getPublicUrl(path)
+          await supabase.from('attachments').insert({
+            ticket_id:   id,
+            comment_id:  newComment.id,
+            uploader_id: profile.id,
+            file_name:   file.name,
+            file_url:    publicUrl,
+            file_size:   file.size,
+            mime_type:   file.type,
+          })
+        }
+      }
+    }
+
     setComment('')
     setIsInternal(false)
+    setCommentFiles([])
     setSaving(false)
     load()
+  }
+
+  function addCommentFiles(e) {
+    const picked = Array.from(e.target.files || [])
+    setCommentFiles(prev => [...prev, ...picked].slice(0, 3))
+    e.target.value = ''
+  }
+
+  function isImage(mime) {
+    return mime?.startsWith('image/')
   }
 
   if (loading) return (
@@ -246,7 +279,38 @@ export default function TicketDetail() {
                         </span>
                       )}
                     </div>
-                    <p className="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed pl-9">{c.body}</p>
+                    {c.body && (
+                      <p className="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed pl-9">{c.body}</p>
+                    )}
+                    {/* Adjuntos del comentario */}
+                    {c.attachments?.length > 0 && (
+                      <div className="pl-9 mt-3 space-y-2">
+                        {c.attachments.map(att => (
+                          isImage(att.mime_type) ? (
+                            <a key={att.id} href={att.file_url} target="_blank" rel="noreferrer"
+                              className="block">
+                              <img
+                                src={att.file_url}
+                                alt={att.file_name}
+                                className="max-h-60 max-w-full rounded-lg border border-gray-200 object-contain hover:opacity-90 transition-opacity"
+                              />
+                              <span className="text-xs text-gray-400 mt-1 block">{att.file_name}</span>
+                            </a>
+                          ) : (
+                            <a key={att.id} href={att.file_url} target="_blank" rel="noreferrer"
+                              className="flex items-center gap-2 p-2 bg-white rounded-lg border border-gray-200 hover:border-brand-300 text-sm text-brand-600 transition-colors">
+                              <FileText size={14} className="shrink-0" />
+                              <span className="truncate flex-1">{att.file_name}</span>
+                              {att.file_size && (
+                                <span className="text-xs text-gray-400 shrink-0">
+                                  {(att.file_size / 1024).toFixed(0)} KB
+                                </span>
+                              )}
+                            </a>
+                          )
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )
               })}
@@ -260,8 +324,25 @@ export default function TicketDetail() {
                   placeholder="Escribí un comentario..."
                   value={comment} onChange={e => setComment(e.target.value)}
                 />
+
+                {/* Preview archivos seleccionados */}
+                {commentFiles.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {commentFiles.map((f, i) => (
+                      <div key={i} className="flex items-center gap-1.5 px-2 py-1 bg-gray-100 rounded-lg text-xs text-gray-700 max-w-[200px]">
+                        {f.type.startsWith('image/') ? <ImageIcon size={12} className="shrink-0 text-brand-500" /> : <FileText size={12} className="shrink-0 text-gray-400" />}
+                        <span className="truncate">{f.name}</span>
+                        <button type="button" onClick={() => setCommentFiles(prev => prev.filter((_, j) => j !== i))}
+                          className="shrink-0 text-gray-400 hover:text-red-500 ml-1">
+                          <X size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between mt-3">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-3">
                     {canChangeStatus && (
                       <label className="flex items-center gap-1.5 text-sm text-gray-600 cursor-pointer">
                         <input type="checkbox" className="rounded" checked={isInternal}
@@ -269,8 +350,17 @@ export default function TicketDetail() {
                         <Lock size={13} /> Nota interna
                       </label>
                     )}
+                    {/* Botón adjuntar */}
+                    {commentFiles.length < 3 && (
+                      <label className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-brand-600 cursor-pointer transition-colors">
+                        <Paperclip size={14} />
+                        <span>Adjuntar</span>
+                        <input type="file" multiple className="hidden" accept="*/*"
+                          onChange={addCommentFiles} />
+                      </label>
+                    )}
                   </div>
-                  <button type="submit" disabled={saving || !comment.trim()} className="btn-primary">
+                  <button type="submit" disabled={saving || (!comment.trim() && commentFiles.length === 0)} className="btn-primary">
                     <Send size={14} /> Enviar
                   </button>
                 </div>
