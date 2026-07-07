@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import StatusBadge from '../components/StatusBadge'
 import PriorityBadge from '../components/PriorityBadge'
-import { Ticket, AlertTriangle, CheckCircle, TrendingUp, Plus, User, InboxIcon } from 'lucide-react'
+import { Ticket, AlertTriangle, CheckCircle, TrendingUp, Plus, Inbox } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { es } from 'date-fns/locale'
 
@@ -128,7 +128,7 @@ export default function Dashboard() {
 
           {byAssignee.length === 0 ? (
             <div className="p-8 text-center text-gray-400">
-              <InboxIcon size={28} className="mx-auto mb-2 opacity-40" />
+              <Inbox size={28} className="mx-auto mb-2 opacity-40" />
               <p className="text-sm">No hay tickets asignados activos</p>
             </div>
           ) : (
@@ -220,9 +220,6 @@ export default function Dashboard() {
           ))}
         </div>
       </div>
-    </div>
-  )
-}
     </div>
   )
 }
