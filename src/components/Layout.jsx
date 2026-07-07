@@ -52,14 +52,16 @@ export default function Layout() {
         {/* Logo */}
         <div className={`flex items-center h-16 px-4 border-b border-brand-700/50
                          ${collapsed ? 'justify-center' : 'gap-3'}`}>
-          {!collapsed && (
-            <div>
-              <p className="text-white font-bold text-base leading-tight">ENA</p>
-              <p className="text-blue-300 text-xs">Help Desk</p>
+          {!collapsed ? (
+            <div className="flex items-center gap-2.5">
+              <img src="/logo.png" alt="ENA" className="h-8 w-8 object-contain" />
+              <div>
+                <p className="text-white font-bold text-base leading-tight">ENA</p>
+                <p className="text-blue-300 text-xs">Help Desk</p>
+              </div>
             </div>
-          )}
-          {collapsed && (
-            <span className="text-white font-bold text-lg">E</span>
+          ) : (
+            <img src="/logo.png" alt="ENA" className="h-8 w-8 object-contain" />
           )}
         </div>
 
